@@ -52,13 +52,11 @@
             "dev-main": "0.x-dev"
         }
     },
-    "minimum-stability": "dev",
-    "prefer-stable": true,
     "require": {
         "php": ">=8.2",
         "phpdocumentor/type-resolver": "^1.10",
         "phpstan/phpdoc-parser": "^2.0",
-        "symfony/json-schema": "8.2.x-dev",
+        "symfony/json-schema": "^8.2",
         "zircote/swagger-php": "^7.4"
     },
     "require-dev": {

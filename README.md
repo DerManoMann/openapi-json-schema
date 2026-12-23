@@ -27,8 +27,7 @@ component is stable, this package might move into swagger-php as an optional par
 composer require radebatz/openapi-json-schema
 ```
 
-The package requires swagger-php 7.4 or later. Until `symfony/json-schema` has a stable release, the
-project needs `"minimum-stability": "dev"` and `"prefer-stable": true` in its `composer.json`.
+The package requires swagger-php 7.4 or later and `symfony/json-schema` 8.2 or later.
 
 ## Usage
 
