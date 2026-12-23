@@ -5,18 +5,22 @@ namespace Radebatz\OpenApi\JsonSchema\Tests;
 use OpenApi\Builder;
 use OpenApi\Builder\Mode;
 use OpenApi\Resolver;
+use OpenApi\Resolver\Generics;
 use OpenApi\Utils\TypedList;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Radebatz\OpenApi\JsonSchema\JsonSchemaPlugin;
 use Radebatz\OpenApi\JsonSchema\JsonSchemaResolver;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\ArticleController;
+use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\GenericsController;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\OrderController;
 use Symfony\Component\JsonSchema\Direction;
 use Symfony\Component\Yaml\Yaml;
 
 final class JsonSchemaPluginTest extends TestCase
 {
+    use SkipsWithoutTemplateBinding;
+
     public function testAddsTheResolver(): void
     {
         $result = (new Builder())
@@ -27,6 +31,60 @@ final class JsonSchemaPluginTest extends TestCase
 
         $this->assertTrue($result->isValid());
         $this->assertEquals(Yaml::parseFile(__DIR__ . '/Fixtures/orders.yaml'), $result->toArray());
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function genericsOrder(): iterable
+    {
+        yield 'Generics before the plugin' => [true];
+        yield 'Generics after the plugin' => [false];
+    }
+
+    /**
+     * With swagger-php's `Generics` in the chain, a generic class gets a component per set of type arguments, whichever was added first.
+     */
+    #[DataProvider('genericsOrder')]
+    public function testDescribesTypeArgumentsWithSwaggerPhpsGenerics(bool $genericsFirst): void
+    {
+        $this->skipWithoutTemplateBinding();
+
+        $addGenerics = static function (Resolver $resolver): void {
+            $resolver->withResolvers(static function (TypedList $resolvers): void {
+                $resolvers->add(new Generics());
+            });
+        };
+
+        $logger = new CollectingLogger();
+        $builder = (new Builder())
+            ->setMode(Mode::SPEC)
+            ->setLogger($logger)
+            ->addSource(new \ReflectionClass(GenericsController::class));
+        if ($genericsFirst) {
+            $builder->withResolver($addGenerics);
+        }
+        $builder->withPlugins([JsonSchemaPlugin::class]);
+        if (!$genericsFirst) {
+            $builder->withResolver($addGenerics);
+        }
+        $result = $builder->build();
+
+        $this->assertTrue($result->isValid());
+        $this->assertEquals(Yaml::parseFile(__DIR__ . '/Fixtures/generics.yaml'), $result->toArray());
+        $this->assertSame([], $logger->messages);
+    }
+
+    public function testDescribesAGenericClassOnceWithoutSwaggerPhpsGenerics(): void
+    {
+        $result = (new Builder())
+            ->setMode(Mode::SPEC)
+            ->addSource(new \ReflectionClass(GenericsController::class))
+            ->withPlugins([JsonSchemaPlugin::class])
+            ->build();
+
+        $this->assertTrue($result->isValid());
+        $this->assertSame(['Generics', 'Listing', 'Envelope', 'Page'], array_keys($result->toArray()['components']['schemas']));
     }
 
     /**

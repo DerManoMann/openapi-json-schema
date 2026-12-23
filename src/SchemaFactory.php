@@ -29,7 +29,7 @@ class SchemaFactory
 
     /**
      * @param array<string, mixed>|\ArrayObject<string, mixed> $schema
-     * @param \Closure(string): (string|OA\Schema\Ref)         $ref    maps a `$ref` to what the spec should reference
+     * @param \Closure(string): (string|OA\Schema)             $ref    maps a `$ref` to what the spec should reference: a ref, or a schema with a type expression that the schema built takes instead
      */
     public function create(array|\ArrayObject $schema, \Closure $ref): OA\Schema
     {
@@ -40,9 +40,9 @@ class SchemaFactory
     }
 
     /**
-     * @param class-string<AbstractAttribute>          $class
-     * @param array<string, mixed>                     $values
-     * @param \Closure(string): (string|OA\Schema\Ref) $ref
+     * @param class-string<AbstractAttribute>      $class
+     * @param array<string, mixed>                 $values
+     * @param \Closure(string): (string|OA\Schema) $ref
      */
     protected function build(string $class, array $values, \Closure $ref): AbstractAttribute
     {
@@ -54,9 +54,15 @@ class SchemaFactory
         $args = [];
         $x = [];
 
+        $typed = null;
         foreach ($values as $keyword => $value) {
             if ($keyword === '$ref' && is_string($value)) {
-                $args['ref'] = $ref($value);
+                $target = $ref($value);
+                if ($target instanceof OA\Schema && !$target instanceof OA\Schema\Ref && $target->getTypeExpression() !== null) {
+                    $typed = $target;
+                } else {
+                    $args['ref'] = $target;
+                }
             } elseif (str_starts_with((string) $keyword, 'x-')) {
                 $x[substr((string) $keyword, 2)] = $value;
             } elseif ($keyword === 'properties' && $class === OA\Schema::class && is_array($value)) {
@@ -75,7 +81,12 @@ class SchemaFactory
             $args['x'] = $x;
         }
 
-        return new $class(...$args);
+        $attribute = new $class(...$args);
+        if ($typed instanceof OA\Schema && $attribute instanceof OA\Schema) {
+            $attribute->setTypeExpression($typed->getTypeExpression(), $typed->getTypeQualifiers());
+        }
+
+        return $attribute;
     }
 
     /**
@@ -107,8 +118,8 @@ class SchemaFactory
     }
 
     /**
-     * @param class-string<AbstractAttribute>          $class
-     * @param \Closure(string): (string|OA\Schema\Ref) $ref
+     * @param class-string<AbstractAttribute>      $class
+     * @param \Closure(string): (string|OA\Schema) $ref
      */
     protected function value(string $class, mixed $value, \Closure $ref): mixed
     {
