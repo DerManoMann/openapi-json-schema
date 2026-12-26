@@ -27,7 +27,7 @@ component is stable, this package might move into swagger-php as an optional par
 composer require radebatz/openapi-json-schema
 ```
 
-The package requires swagger-php 7.4 or later and `symfony/json-schema` 8.2 or later.
+The package requires swagger-php 7.16 or later and `symfony/json-schema` 8.2 or later.
 
 ## Usage
 
@@ -80,7 +80,8 @@ described like this:
 * **PHP's own classes are not components.** Symfony describes a `DateTimeImmutable` inline
   where it is used.
 * **A generic class is described once.** `Envelope<string>` and `Envelope<int>` both reference
-  the same `Envelope` component, and a template type like `T` allows any value.
+  the same `Envelope` component, and a template type like `T` allows any value. With
+  swagger-php's `Generics` resolver, each gets a component of its own (see below).
 
 ### Direction
 
@@ -155,6 +156,37 @@ new JsonSchemaResolver(qualifyAttributedClasses: true);
 A reference that puts qualifiers on a class with attributes itself is described by this resolver,
 since swagger-php's own resolver only handles plain references. A reference with any other
 qualifier is left to the next resolver.
+
+### Generic classes
+
+swagger-php's `Generics` resolver makes a component for each set of type arguments a generic
+class is used with, such as `Envelope<Customer>`. It is not in swagger-php's default chain:
+
+```php
+use OpenApi\Resolver\Generics;
+
+$builder->withResolver(fn (Resolver $resolver) => $resolver->withResolvers(
+    fn (TypedList $resolvers) => $resolvers->add(new Generics()),
+));
+```
+
+With `Generics` in the chain, the plugin does the same for classes without attributes. A property
+typed `Envelope<Customer>` then references an `EnvelopeOf.Customer` component, whose `data` is a
+`Customer`, and `Envelope<int>` an `EnvelopeOf.Int`. The plugin looks for `Generics` once, when it
+first meets a generic class, so the order the two are added in does not matter.
+
+This needs `symfony/type-info` 8.2 or later, the first version that binds a class's templates to
+its type arguments. With an older version, a generic class is described once, as without `Generics`,
+and a warning says so.
+
+`Generics` itself describes a generic class with attributes. This package only passes the type
+arguments on to it, without qualifiers, since `Generics` does not handle them.
+
+When adding the resolver yourself, turn this on with `typeArguments`:
+
+```php
+new JsonSchemaResolver(typeArguments: true);
+```
 
 ## License
 

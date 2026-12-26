@@ -2,6 +2,7 @@
 
 namespace Radebatz\OpenApi\JsonSchema\Tests;
 
+use Composer\InstalledVersions;
 use OpenApi\Assembler;
 use OpenApi\Builder;
 use OpenApi\Builder\Mode;
@@ -14,24 +15,31 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Radebatz\OpenApi\JsonSchema\JsonSchemaResolver;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Account;
+use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Article;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\ArticleController;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Author;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\BankPayment;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\CardPayment;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Checkout;
+use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Customer;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Editor;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Envelope;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Generics;
+use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Listing;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\OrderController;
+use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Page;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\PaymentController;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Product;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Profile;
+use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Shaped;
 use Radebatz\OpenApi\JsonSchema\Tests\Fixtures\Ticket;
 use Symfony\Component\JsonSchema\Direction;
 use Symfony\Component\Yaml\Yaml;
 
 final class JsonSchemaResolverTest extends TestCase
 {
+    use SkipsWithoutTemplateBinding;
+
     public function testDescribesReferencedClassesWithoutAttributes(): void
     {
         $result = (new Builder())
@@ -105,6 +113,24 @@ final class JsonSchemaResolverTest extends TestCase
         $this->assertSame($expected, $this->propertyMap($schema, static fn (OA\Schema $property): array => [$property->readOnly, $property->writeOnly]));
     }
 
+    /**
+     * A class this resolver already described is still one without attributes, so a qualified reference to it keeps its qualifiers.
+     */
+    public function testAClassDescribedHereKeepsItsQualifiers(): void
+    {
+        $resolver = new JsonSchemaResolver();
+        $specification = new Specification();
+        $assembler = new Assembler($specification);
+
+        $this->assertTrue($resolver->resolveKey(new ComponentKey(Author::class), $assembler));
+        $this->assertTrue($resolver->resolveKey(new ComponentKey(Article::class, ['groups' => ['summary']]), $assembler));
+
+        $article = array_values(array_filter($specification->schemas, static fn (OA\Schema $schema): bool => $schema->getClassName() === Article::class))[0];
+        $author = $this->propertyMap($article, static fn (OA\Schema $property): mixed => $property->ref)['author'];
+        $this->assertInstanceOf(OA\Schema\Ref::class, $author);
+        $this->assertEquals(new ComponentKey(Author::class, ['groups' => ['summary']]), $author->getRefKey());
+    }
+
     public function testAPlainKeyGivesThePlainComponent(): void
     {
         $this->assertEquals(new ComponentKey(Author::class), $this->resolve(Author::class, groups: ['summary'])->getComponentKey());
@@ -170,6 +196,162 @@ final class JsonSchemaResolverTest extends TestCase
             ['data' => [null, null], 'history' => ['array', null]],
             $this->propertyMap($envelope, static fn (OA\Schema $property): array => [$property->type, $property->items instanceof OA\Schema ? $property->items->type : null]),
         );
+    }
+
+    public function testLeavesKeysWithTypeArgumentsAloneUnlessAsked(): void
+    {
+        $specification = new Specification();
+
+        $this->assertFalse((new JsonSchemaResolver())->resolveKey(new ComponentKey(Envelope::class, typeArguments: [Customer::class]), new Assembler($specification)));
+        $this->assertSame([], $specification->schemas);
+    }
+
+    public function testDescribesAKeyWithTypeArguments(): void
+    {
+        $this->skipWithoutTemplateBinding();
+
+        $key = new ComponentKey(Envelope::class, typeArguments: [Customer::class]);
+        $specification = new Specification();
+
+        $this->assertTrue((new JsonSchemaResolver(typeArguments: true))->resolveKey($key, new Assembler($specification)));
+        $this->assertCount(1, $specification->schemas);
+
+        $schema = $specification->schemas[0];
+        $this->assertEquals($key, $schema->getComponentKey());
+        $this->assertSame(
+            ['data' => [Customer::class, null], 'history' => [null, Customer::class]],
+            $this->propertyMap($schema, static fn (OA\Schema $property): array => [$property->ref, $property->items instanceof OA\Schema ? $property->items->ref : null]),
+        );
+    }
+
+    /**
+     * A class used with type arguments gets them as a type expression, for swagger-php to ask for that key, with the key's qualifiers.
+     */
+    public function testGivesReferencedGenericsTheirTypeArguments(): void
+    {
+        $this->skipWithoutTemplateBinding();
+
+        $key = new ComponentKey(Generics::class, ['direction' => 'output']);
+        $specification = new Specification();
+
+        $this->assertTrue((new JsonSchemaResolver(typeArguments: true))->resolveKey($key, new Assembler($specification)));
+
+        $envelope = '\\' . Envelope::class;
+        $this->assertSame(
+            [
+                'text' => [null, "{$envelope}<string>", ['direction' => 'output']],
+                'number' => [null, "{$envelope}<int>", ['direction' => 'output']],
+                'customer' => [null, "{$envelope}<\\" . Customer::class . '>', ['direction' => 'output']],
+                'nested' => [null, "{$envelope}<{$envelope}<int>>", ['direction' => 'output']],
+            ],
+            $this->typeExpressions($specification->schemas[0]),
+        );
+    }
+
+    /**
+     * swagger-php's `Generics` copies a class with attributes; this resolver only passes the type arguments on, without qualifiers.
+     */
+    public function testLeavesAnAttributedGenericClassToSwaggerPhp(): void
+    {
+        $this->skipWithoutTemplateBinding();
+
+        $resolver = new JsonSchemaResolver(typeArguments: true);
+        $specification = new Specification();
+        $assembler = new Assembler($specification);
+
+        $this->assertFalse($resolver->resolveKey(new ComponentKey(Page::class, typeArguments: [Customer::class]), $assembler));
+
+        $this->assertTrue($resolver->resolveKey(new ComponentKey(Listing::class, ['direction' => 'output']), $assembler));
+        $listing = array_values(array_filter($specification->schemas, static fn (OA\Schema $schema): bool => $schema->getClassName() === Listing::class))[0];
+        $this->assertSame(
+            [null, '\\' . Page::class . '<\\' . Customer::class . '>', []],
+            $this->typeExpressions($listing)['customers'],
+        );
+    }
+
+    /**
+     * Only class names are qualified: an array shape key that happens to name a class, here `Exception`, stays as it is.
+     */
+    public function testQualifiesOnlyClassNamesInATypeExpression(): void
+    {
+        $this->skipWithoutTemplateBinding();
+
+        $specification = new Specification();
+
+        $this->assertTrue((new JsonSchemaResolver(typeArguments: true))->resolveKey(new ComponentKey(Shaped::class), new Assembler($specification)));
+        $this->assertSame(
+            [null, '\\' . Envelope::class . "<array{'exception': \\" . Customer::class . '}>', []],
+            $this->typeExpressions($specification->schemas[0])['shaped'],
+        );
+    }
+
+    /**
+     * @return iterable<string, array{class-string, list<string>}>
+     */
+    public static function typeArgumentsWithoutTemplates(): iterable
+    {
+        yield 'no templates' => [Customer::class, ['int']];
+        yield 'too many type arguments' => [Envelope::class, ['int', 'string']];
+    }
+
+    /**
+     * @param class-string $class
+     * @param list<string> $typeArguments
+     */
+    #[DataProvider('typeArgumentsWithoutTemplates')]
+    public function testLeavesTypeArgumentsWithoutTemplatesToTheNextResolver(string $class, array $typeArguments): void
+    {
+        $specification = new Specification();
+
+        $this->assertFalse((new JsonSchemaResolver(typeArguments: true))->resolveKey(new ComponentKey($class, typeArguments: $typeArguments), new Assembler($specification)));
+        $this->assertSame([], $specification->schemas);
+    }
+
+    /**
+     * `qualifyAttributedClasses` is about qualifiers: an attributed class with type arguments alone is still left to swagger-php.
+     */
+    public function testLeavesAnAttributedGenericClassWithoutQualifiersToSwaggerPhpWhenQualifying(): void
+    {
+        $this->skipWithoutTemplateBinding();
+
+        $resolver = new JsonSchemaResolver(qualifyAttributedClasses: true, typeArguments: true);
+
+        $this->assertFalse($resolver->resolveKey(new ComponentKey(Page::class, typeArguments: [Customer::class]), new Assembler()));
+    }
+
+    public function testWarnsWhenTypeInfoCannotBindTemplates(): void
+    {
+        $version = InstalledVersions::getVersion('symfony/type-info');
+        if ($version === null || version_compare($version, '8.2.0.0-dev', '>=')) {
+            $this->markTestSkipped("symfony/type-info {$version} binds templates");
+        }
+
+        $logger = new CollectingLogger();
+        $resolver = new JsonSchemaResolver(typeArguments: true);
+        $resolver->setLogger($logger);
+        $assembler = new Assembler();
+
+        $this->assertFalse($resolver->resolveKey(new ComponentKey(Envelope::class, typeArguments: ['string']), $assembler));
+        $this->assertFalse($resolver->resolveKey(new ComponentKey(Envelope::class, typeArguments: ['int']), $assembler));
+        $this->assertCount(1, $logger->messages);
+        $this->assertStringContainsString('does not bind templates', $logger->messages[0]);
+    }
+
+    public function testAsksWhetherToDescribeTypeArgumentsOnce(): void
+    {
+        $this->skipWithoutTemplateBinding();
+
+        $asked = 0;
+        $resolver = new JsonSchemaResolver(typeArguments: static function () use (&$asked): bool {
+            ++$asked;
+
+            return true;
+        });
+        $assembler = new Assembler();
+
+        $this->assertTrue($resolver->resolveKey(new ComponentKey(Envelope::class, typeArguments: ['string']), $assembler));
+        $this->assertTrue($resolver->resolveKey(new ComponentKey(Envelope::class, typeArguments: ['int']), $assembler));
+        $this->assertSame(1, $asked);
     }
 
     /**
@@ -298,6 +480,20 @@ final class JsonSchemaResolverTest extends TestCase
         $this->assertSame($fqcn, $specification->schemas[0]->getClassName());
 
         return $specification->schemas[0];
+    }
+
+    /**
+     * @return array<string, array{mixed, string|null, array<string, mixed>}> property name => ref, type expression, type qualifiers
+     */
+    protected function typeExpressions(OA\Schema $schema): array
+    {
+        $properties = [];
+        foreach ($schema->properties ?? [] as $property) {
+            $this->assertInstanceOf(OA\Schema::class, $property->schema);
+            $properties[(string) $property->property] = [$property->schema->ref, $property->schema->getTypeExpression(), $property->schema->getTypeQualifiers()];
+        }
+
+        return $properties;
     }
 
     /**

@@ -5,6 +5,7 @@ namespace Radebatz\OpenApi\JsonSchema;
 use OpenApi\Builder\Hooks;
 use OpenApi\Contracts\PluginInterface;
 use OpenApi\Resolver;
+use OpenApi\Resolver\Generics;
 use OpenApi\Utils\TypedList;
 use Symfony\Component\JsonSchema\Direction;
 
@@ -22,24 +23,36 @@ use Symfony\Component\JsonSchema\Direction;
  * - `qualifyAttributedClasses`: a bool
  *
  * A setting this plugin does not know, or a value it cannot use, throws an `\InvalidArgumentException`.
+ *
+ * A generic class is described once per set of type arguments when swagger-php's `Generics`
+ * resolver is in the chain too, as it is for classes with attributes. The chain is checked once,
+ * when a generic class first comes up, so `Generics` can be added before or after the plugin.
  */
 class JsonSchemaPlugin implements PluginInterface
 {
     public function configure(Hooks $hooks, array $config): void
     {
-        $resolver = $this->resolver($config);
+        /** @var TypedList<object>|null $chain */
+        $chain = null;
+        // by reference: the chain is only known once the hook below runs
+        $resolver = $this->resolver($config, static function () use (&$chain): bool {
+            return $chain?->get(Generics::class) !== null;
+        });
 
-        $hooks->withResolver(static function (Resolver $chain) use ($resolver): void {
-            $chain->withResolvers(static function (TypedList $resolvers) use ($resolver): void {
-                $resolvers->add($resolver);
+        $hooks->withResolver(static function (Resolver $builderResolver) use ($resolver, &$chain): void {
+            $builderResolver->withResolvers(static function (TypedList $resolvers) use ($resolver, &$chain): void {
+                $chain = $resolvers;
+                // before `Generics`, which would report a class without attributes it cannot copy
+                $resolvers->get(Generics::class) !== null ? $resolvers->insert($resolver, Generics::class) : $resolvers->add($resolver);
             });
         });
     }
 
     /**
      * @param array<string, mixed> $config
+     * @param \Closure(): bool     $typeArguments whether swagger-php's `Generics` resolver is in the chain
      */
-    protected function resolver(array $config): JsonSchemaResolver
+    protected function resolver(array $config, \Closure $typeArguments): JsonSchemaResolver
     {
         $direction = null;
         $groups = [];
@@ -75,7 +88,7 @@ class JsonSchemaPlugin implements PluginInterface
             }
         }
 
-        return new JsonSchemaResolver($direction, $groups, $qualifyAttributedClasses);
+        return new JsonSchemaResolver($direction, $groups, $qualifyAttributedClasses, $typeArguments);
     }
 
     protected function invalid(string $name, mixed $value, string $expected): \InvalidArgumentException
