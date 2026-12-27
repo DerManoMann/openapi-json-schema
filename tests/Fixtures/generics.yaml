@@ -1,0 +1,106 @@
+openapi: 3.1.0
+info:
+  title: Generics
+  version: '1.0'
+paths:
+  /generics:
+    get:
+      operationId: 9842b996264eec370ce0df69069c8c47
+      responses:
+        '200':
+          description: Envelopes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Generics'
+  /listing:
+    get:
+      operationId: 1192b2f68753c39a461c81c6a4fcbc64
+      responses:
+        '200':
+          description: 'A page and an envelope'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Listing'
+components:
+  schemas:
+    Generics:
+      type: object
+      properties:
+        text:
+          $ref: '#/components/schemas/EnvelopeOf.String'
+        number:
+          $ref: '#/components/schemas/EnvelopeOf.Int'
+        customer:
+          $ref: '#/components/schemas/EnvelopeOf.Customer'
+        nested:
+          $ref: '#/components/schemas/EnvelopeOf.EnvelopeOf.Int'
+    Listing:
+      type: object
+      properties:
+        customers:
+          $ref: '#/components/schemas/PageOf.Customer'
+        latest:
+          $ref: '#/components/schemas/EnvelopeOf.Customer'
+    EnvelopeOf.String:
+      type: object
+      properties:
+        data:
+          type: string
+        history:
+          type: array
+          items:
+            type: string
+          default: []
+    EnvelopeOf.Int:
+      type: object
+      properties:
+        data:
+          type: integer
+        history:
+          type: array
+          items:
+            type: integer
+          default: []
+    EnvelopeOf.Customer:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Customer'
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/Customer'
+          default: []
+    EnvelopeOf.EnvelopeOf.Int:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/EnvelopeOf.Int'
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnvelopeOf.Int'
+          default: []
+    PageOf.Customer:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Customer'
+          default: []
+        total:
+          type: integer
+          default: 0
+    Customer:
+      type: object
+      properties:
+        name:
+          type: string
+          description: "The customer's full name."
+        email:
+          type:
+            - string
+            - 'null'
